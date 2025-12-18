@@ -1,0 +1,196 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// NAVSO HEALTH - PRISMA DATABASE SCHEMA (GOD MODE)
+// Production-Grade Healthcare Platform (Practo Parity)
+// ══════════════════════════════════════════════════════════════════════════════
+
+// DATA SOURCE & GENERATOR
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ----------------------------------------------------------------------
+// 1. USERS & AUTHENTICATION (Clerk/NextAuth compatible)
+// ----------------------------------------------------------------------
+enum Role {
+  PATIENT
+  DOCTOR
+  ADMIN
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  phone     String?  @unique // Crucial for Indian market (OTP)
+  name      String?
+  role      Role     @default(PATIENT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  patientProfile PatientProfile?
+  doctorProfile  Doctor?
+  appointments   Appointment[]
+  reviews        Review[]
+  medicalRecords MedicalRecord[]
+}
+
+model PatientProfile {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  user       User      @relation(fields: [userId], references: [id])
+  dob        DateTime?
+  gender     String?
+  bloodGroup String?
+  address    String?
+  city       String?
+}
+
+// ----------------------------------------------------------------------
+// 2. DOCTORS & CLINICS (The "Practo" Core)
+// ----------------------------------------------------------------------
+model Doctor {
+  id             String  @id @default(cuid())
+  userId         String  @unique
+  user           User    @relation(fields: [userId], references: [id])
+
+  // Professional Details
+  name           String // "Dr. Anjali Sharma"
+  slug           String  @unique // For SEO: /delhi/doctor/dr-anjali-sharma
+  specialization String // "Cardiologist"
+  qualifications String // "MBBS, MD (Cardiology)"
+  experience     Int // Years of experience
+  about          String? @db.Text
+  registrationNo String // Medical Council Registration (Trust factor)
+  isVerified     Boolean @default(false) // "Blue Tick" for verified doctors
+
+  // Media
+  profileImage String?
+
+  // Relationships
+  clinics      DoctorClinic[] // Many-to-Many: Doctor sits at multiple clinics
+  reviews      Review[]
+  appointments Appointment[]
+
+  // Stats for Search Ranking
+  averageRating Float @default(0)
+  totalReviews  Int   @default(0)
+}
+
+model Clinic {
+  id      String @id @default(cuid())
+  name    String // "Apollo Hospital"
+  address String
+  city    String
+  state   String
+  pincode String
+
+  // Geo-Location (For "Doctors near me" feature)
+  latitude  Float
+  longitude Float
+
+  doctors DoctorClinic[]
+  images  String[]
+}
+
+// THE JOIN TABLE: Handles "Doctor at Specific Clinic" logic
+// This allows different fees/timings per clinic
+model DoctorClinic {
+  id       String @id @default(cuid())
+  doctorId String
+  clinicId String
+  doctor   Doctor @relation(fields: [doctorId], references: [id])
+  clinic   Clinic @relation(fields: [clinicId], references: [id])
+
+  consultationFee Int // Fee specific to this clinic
+  timings         Json // e.g. { "Mon": ["10:00-14:00"], "Tue": ["16:00-20:00"] }
+
+  slots Slot[] // Availability slots for this specific location
+
+  @@unique([doctorId, clinicId])
+}
+
+// ----------------------------------------------------------------------
+// 3. APPOINTMENTS & SLOTS
+// ----------------------------------------------------------------------
+enum ApptStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+model Slot {
+  id             String       @id @default(cuid())
+  doctorClinicId String
+  doctorClinic   DoctorClinic @relation(fields: [doctorClinicId], references: [id])
+
+  time        DateTime // The specific slot time (e.g. 2025-12-20T10:00:00Z)
+  isBooked    Boolean     @default(false)
+  appointment Appointment?
+
+  @@index([time]) // Index for faster availability queries
+}
+
+model Appointment {
+  id       String @id @default(cuid())
+  userId   String // The Patient
+  doctorId String // The Doctor
+  slotId   String @unique
+
+  user   User   @relation(fields: [userId], references: [id])
+  doctor Doctor @relation(fields: [doctorId], references: [id])
+  slot   Slot   @relation(fields: [slotId], references: [id])
+
+  status ApptStatus @default(PENDING)
+  type   String // "VIDEO" or "IN_CLINIC"
+  reason String?
+
+  // Payment Info
+  amount    Int
+  paymentId String? // Razorpay Payment ID
+  isPaid    Boolean @default(false)
+
+  medicalRecords MedicalRecord[]
+  review         Review?
+
+  createdAt DateTime @default(now())
+}
+
+// ----------------------------------------------------------------------
+// 4. MEDICAL RECORDS & REVIEWS
+// ----------------------------------------------------------------------
+model MedicalRecord {
+  id            String  @id @default(cuid())
+  userId        String // Patient Owner
+  appointmentId String? // Linked to specific visit
+
+  user        User         @relation(fields: [userId], references: [id])
+  appointment Appointment? @relation(fields: [appointmentId], references: [id])
+
+  title      String // "Blood Test Report"
+  fileUrl    String // UploadThing/S3 URL
+  fileType   String // "PDF", "IMAGE"
+  uploadedAt DateTime @default(now())
+}
+
+model Review {
+  id            String @id @default(cuid())
+  rating        Int // 1-5 Stars
+  comment       String?
+
+  userId        String
+  doctorId      String
+  appointmentId String @unique
+
+  user        User        @relation(fields: [userId], references: [id])
+  doctor      Doctor      @relation(fields: [doctorId], references: [id])
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+
+  createdAt DateTime @default(now())
+}
